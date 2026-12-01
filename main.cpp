@@ -22,6 +22,8 @@ struct PlayerState {
 std::vector<PlayerState> players;
 uint16_t playerId = 0;
 char keys[256]{};
+std::vector<char> SendBuffer;
+std::vector<char> ReceiveBuffer;
 
 // Windowsアプリのmain関数。ImGuiを使うため、Debugで実行する。
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
@@ -36,7 +38,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 	//最後に受信した情報
 	uint16_t receivedType = 0;
 	uint16_t receivedPayloadSize = 0;
+	uint16_t receivedBytes = 0;
 	int receivedFrameCount = 0;
+	int inputBits = 0;
 
 	int connectionError = 0;
 	int loopCount = 0;
@@ -103,6 +107,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 					} else {
 
 						connected = true;
+						u_long mode = 1;
+						connected = ioctlsocket(clientSocket, FIONBIO, &mode) == 0;
 					}
 				}
 
@@ -119,6 +125,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
 				std::memcpy(sendBuffer, &payloadSize, 2);
 				std::memcpy(sendBuffer + 2, &typeValue, 2);
+				std::memcpy(sendBuffer + 4, &inputBits, 2);
+				SendBuffer.insert(SendBuffer.end(), sendBuffer, sendBuffer + 6);
 
 				// send()は、サーバーにデータを送信する
 				int sentBytes = send(clientSocket, sendBuffer, sizeof(sendBuffer), 0);
@@ -156,7 +164,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		   	 receiveBufferSize += n;
 		   
 		   }
-		   else if (n == 0)
+		   else if (n == 0 || WSAGetLastError() != WSAEWOULDBLOCK)
 		   {
 		   
 		   	   // サーバーが接続を終了した
@@ -174,17 +182,23 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		   	  connected = false;
 		   	  break;
 		   }
-		  
+		   
+		   //接続済みのノンブロッキングソケットで1回受信する
+		   char chunk[2048];
+		   int n = recv(clientSocket, chunk, sizeof(chunk), 0);
+		   if (n > 0) {
+			   //ReceiveBuffer.insert(ReceiveBuffer.end(), chunk, chunk, chunk + n);
+		   }
 		  
 		   // 受信したメッセージを解析する
-		   while (receiveBufferSize >= 4) {
+		   while (connected && ReceiveBuffer.size() >= 4) {
 		  
 		  	  uint16_t payloadSize = 0;
-		  	  uint16_t typeValue = 0;
+			  MessageType Type{};
 		  	  
 		  	  // ヘッダーを読み取る
-		  	  std::memcpy(&payloadSize, receiveBuffer, 2);
-		  	  std::memcpy(&typeValue, receiveBuffer + 2, 2);
+		  	  std::memcpy(&payloadSize, ReceiveBuffer.data(), 2);
+		  	  std::memcpy(&Type, ReceiveBuffer.data() + 2, 2);
 		  	  
 		  	  // 本文のサイズを確認
 		  	  if (payloadSize > 1024) {
@@ -199,7 +213,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		  	  	break;
 		  	  }
 		  	  
-		  	  receivedType = typeValue;
+		  	  //receivedType = Type;
 		  	  receivedPayloadSize = payloadSize;
 		  	  receivedFrameCount++;
 		  	  
@@ -241,7 +255,19 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		  	  std::memmove(receiveBuffer, receiveBuffer + frameSize, receiveBufferSize);
 		   }
 		  
+		   while (connected && receivedBytes < 4)
+		   {
+			   int n = recv(clientSocket, receiveBuffer + receivedBytes, 4 - receivedBytes, 0);
+			   if (n <= 0) {
+				   connected = false;
+				   break;
+			   }
+			   receivedBytes += n;
+		   }
+
+
 		   // 通信エラーなどで切断された場合
+		   //if文の!はNotの不定
 		   if (!connected) 
 		   {
 		       //TCP接続を終了する
