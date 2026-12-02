@@ -59,6 +59,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		ImGui::InputText("Port", port, sizeof(port));
 		ImGui::EndDisabled();
 
+		loopCount++;
 
 		//ソケットとは、プログラムがネットワークを通じてデータを送受信するための窓口です。
 		// ソケットを作成する
@@ -238,6 +239,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 				closesocket(clientSocket);
 				clientSocket = INVALID_SOCKET;
 
+				SendBuffer.clear();
 				players.clear();
 				receiveBuffer.clear();
 				playerId = 0;
@@ -248,20 +250,25 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		ImGui::BeginDisabled(!connected);
 		//Disconnectは、サーバーとのTCP通信を終了する意味です
 		if (ImGui::Button("Disconnect")) {
-			// TODO 3: ソケットを閉じ、未接続の状態へ戻す。
-			// C++の抜枠： Disconnectボタンの中
-			//TCP接続を終了する
-			(clientSocket);//colsesocketを実行し、ソケットを無効化させる
+
+			//ソケットを閉じる
+			closesocket(clientSocket);//colsesocketを実行し、ソケットを無効化させる
+			
 			//ソケットを無効化する
 			clientSocket = INVALID_SOCKET;
+			
 			//接続状態を未接続にする
 			connected = false;
+			
 			//送信バッファを初期化する
 			SendBuffer.clear();
+			
 			//受信バッファを初期化する
 			receiveBuffer.clear();
+			
 			//プレイヤー情報を初期化する
 			players.clear();
+			
 			//プレイヤーIDを初期化する
 			playerId = 0;
 
@@ -274,7 +281,6 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 			Novice::DrawEllipse(player.x, player.y, 16, 16, 0.0f, color, kFillModeSolid);
 		
 			if (player.id == playerId) {
-				loopCount++;
 				int ring = 20 + static_cast<int>(loopCount % 30); // 20~49pxを繰り返す
 				Novice::DrawEllipse(player.x, player.y, ring, ring, 0.0f, 0xFFAB40FF, kFillModeWireFrame);
 			}
@@ -295,26 +301,33 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		std::memcpy(sendFrame + 2, &type, 2);
 		std::memcpy(sendFrame + 4, &inputBits, 2);
 
-		int frameSize = 6;
-		int sentBytes = 0;
-		while (connected && sentBytes < frameSize)
-		{
-			int N = send(clientSocket, sendFrame + sentBytes,
-				frameSize - sentBytes, 0);
-			if (N <= 0) {
-				connected = false;
-			}
-			sentBytes += N;
-			if (!SendBuffer.empty()) {
-				int N2 = send(clientSocket, SendBuffer.data(), static_cast<int>(SendBuffer.size()),0);
-				if (N2 > 0) {
-					SendBuffer.erase(SendBuffer.begin(), SendBuffer.begin() + N2);
-				} else if (N2 == 0 || WSAGetLastError() != WSAEWOULDBLOCK) {
+
+		// ① PlayerInputを送信バッファに追加する
+		if (connected) {
+
+			SendBuffer.insert(SendBuffer.end(), sendFrame, sendFrame + 6);
+		}
+
+		// ② 送信バッファにデータがあれば送信する
+		if (connected && !SendBuffer.empty()) {
+
+			int N = send(clientSocket, SendBuffer.data(), static_cast<int>(SendBuffer.size()), 0);
+
+			if (N > 0) {
+
+				// 送信できた分だけ先頭から削除
+				SendBuffer.erase(SendBuffer.begin(), SendBuffer.begin() + N);
+
+			} else if (N == SOCKET_ERROR) {
+
+				int error = WSAGetLastError();
+
+				if (error != WSAEWOULDBLOCK) {
 					connected = false;
 				}
 			}
-
 		}
+		
 
 		ImGui::EndDisabled();//無効にする範囲を終了する。
 		ImGui::Text("Status: %s", connected ? "Connected" : "Not connected");
