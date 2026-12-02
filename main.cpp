@@ -23,7 +23,7 @@ std::vector<PlayerState> players;
 uint16_t playerId = 0;
 char keys[256]{};
 std::vector<char> SendBuffer;
-std::vector<char> ReceiveBuffer;
+std::vector<char> receiveBuffer;
 
 // Windowsアプリのmain関数。ImGuiを使うため、Debugで実行する。
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
@@ -32,15 +32,11 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 	char port[8] = "8000"; // 01_00・01_01のEcho用ポート
 	bool connected = false;
 
-	char receiveBuffer[4096]{};
-	int receiveBufferSize = 0;
-
 	//最後に受信した情報
 	uint16_t receivedType = 0;
 	uint16_t receivedPayloadSize = 0;
-	uint16_t receivedBytes = 0;
+	//uint16_t receivedBytes = 0;
 	int receivedFrameCount = 0;
-	int inputBits = 0;
 
 	int connectionError = 0;
 	int loopCount = 0;
@@ -125,8 +121,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 
 				std::memcpy(sendBuffer, &payloadSize, 2);
 				std::memcpy(sendBuffer + 2, &typeValue, 2);
-				std::memcpy(sendBuffer + 4, &inputBits, 2);
-				SendBuffer.insert(SendBuffer.end(), sendBuffer, sendBuffer + 6);
+				SendBuffer.insert(SendBuffer.end(), sendBuffer, sendBuffer + 4);
 
 				// send()は、サーバーにデータを送信する
 				int sentBytes = send(clientSocket, sendBuffer, sizeof(sendBuffer), 0);
@@ -143,157 +138,132 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 	    }
 
 
-        if (connected) 
-		{
+        if (connected) {
 
-		   char tempBuffer[1024]{};
-		   
-		   // サーバーからデータを受信する
-		   //recv()は、サーバーからデータを受信する
-		   int n = recv(clientSocket, tempBuffer, sizeof(tempBuffer), 0);
-		   
-		   if (n > 0) {
-		   
-		   	 if (receiveBufferSize + n > sizeof(receiveBuffer)) {
-		   	 	connected = false;
-		   	 	break;
-		   	 }
-		   	 
-		   	 std::memcpy(receiveBuffer + receiveBufferSize, tempBuffer, n);
-		   	 
-		   	 receiveBufferSize += n;
-		   
-		   }
-		   else if (n == 0 || WSAGetLastError() != WSAEWOULDBLOCK)
-		   {
-		   
-		   	   // サーバーが接続を終了した
-		   	   connected = false;
-		   	   break;
-		   
-		   } 
-		   else 
-		   {
-		   
-		   	  if (WSAGetLastError() == WSAEWOULDBLOCK) {
-		   	  	  break;
-		   	  }
-		   
-		   	  connected = false;
-		   	  break;
-		   }
-		   
-		   //接続済みのノンブロッキングソケットで1回受信する
-		   char chunk[2048];
-		   int n = recv(clientSocket, chunk, sizeof(chunk), 0);
-		   if (n > 0) {
-			   //ReceiveBuffer.insert(ReceiveBuffer.end(), chunk, chunk, chunk + n);
-		   }
-		  
-		   // 受信したメッセージを解析する
-		   while (connected && ReceiveBuffer.size() >= 4) {
-		  
-		  	  uint16_t payloadSize = 0;
-			  MessageType Type{};
-		  	  
-		  	  // ヘッダーを読み取る
-		  	  std::memcpy(&payloadSize, ReceiveBuffer.data(), 2);
-		  	  std::memcpy(&Type, ReceiveBuffer.data() + 2, 2);
-		  	  
-		  	  // 本文のサイズを確認
-		  	  if (payloadSize > 1024) {
-		  	  	connected = false;
-		  	  	break;
-		  	  }
-		  	  
-		  	  int frameSize = 4 + payloadSize;
-		  	  
-		  	  // メッセージ全体が届いていない場合
-		  	  if (receiveBufferSize < frameSize) {
-		  	  	break;
-		  	  }
-		  	  
-		  	  //receivedType = Type;
-		  	  receivedPayloadSize = payloadSize;
-		  	  receivedFrameCount++;
-		  	  
-		  	  // 本文の先頭
-		  	  const char* payload = receiveBuffer + 4;
-		  	  
-		  	  if (receivedType == static_cast<uint16_t>(MessageType::AssignPlayerId)&& payloadSize == 2)
-			  {
-		  	  
-			      std::memcpy(&playerId, payload, 2);
-		  	  
-		  	  }
-			  else if (receivedType == static_cast<uint16_t>(MessageType::WorldState) && payloadSize >= 2) 
-			  {
-		  	  
-		  	  	   uint16_t count = 0;
-		  	  
-		  	  	   std::memcpy(&count, payload, 2);
-		  	  
-		  	  	  if (count <= 128 && payloadSize == 2 + count * 6)
-				  {
-		  	  	  
-		  	  	  	   players.resize(count);
-		  	  	  
-		  	  	  	   for (int i = 0; i < count; i++) {
-		  	  	  	   
-		  	  	  	   	    std::memcpy(&players[i].id, payload + 2 + i * 6, 2);
-		  	  	  	   	    
-		  	  	  	   	    std::memcpy(&players[i].x, payload + 4 + i * 6, 2);
-		  	  	  	   	    
-		  	  	  	   	    std::memcpy(&players[i].y, payload + 6 + i * 6, 2);
-		  	  	  	   }
-		  	  	  }
-		  	  }
-		  	  
-		  	  // 処理済みのメッセージを削除する
-		  	  receiveBufferSize -= frameSize;
-		  	  
-		  	  std::memmove(receiveBuffer, receiveBuffer + frameSize, receiveBufferSize);
-		   }
-		  
-		   while (connected && receivedBytes < 4)
-		   {
-			   int n = recv(clientSocket, receiveBuffer + receivedBytes, 4 - receivedBytes, 0);
-			   if (n <= 0) {
-				   connected = false;
-				   break;
-			   }
-			   receivedBytes += n;
-		   }
+			// ① データを受信する recv()
+			char chunk[2048]{};
 
+			int n = recv(clientSocket, chunk, sizeof(chunk), 0);
 
-		   // 通信エラーなどで切断された場合
-		   //if文の!はNotの不定
-		   if (!connected) 
-		   {
-		       //TCP接続を終了する
-		   	  closesocket(clientSocket);
-		   	  clientSocket = INVALID_SOCKET;
+			// ② 受信したデータをReceiveBufferに追加する
+			if (n > 0) {
 
-			   // プレイヤー情報を初期化
-			  players.clear();
+				if (receiveBuffer.size() + n > 4096) {
+					connected = false;
+				} else {
+					//
+					receiveBuffer.insert(receiveBuffer.end(), chunk, chunk + n);
+				}
 
-			  // 受信データを初期化
-			  receiveBufferSize = 0;
+			} else if (n == 0) {
 
-			  // プレイヤーIDを初期化
-			  playerId = 0;
+				// サーバーが接続を終了した
+				connected = false;
 
-		   }
+			} else {
+
+				int error = WSAGetLastError();
+
+				if (error != WSAEWOULDBLOCK) {
+					connected = false;
+				}
+			}
+
+			// ③ 受信データを解析する
+			while (connected && receiveBuffer.size() >= 4) {
+
+				uint16_t payloadSize = 0;
+				uint16_t type = 0;
+
+				// ヘッダーを読み取る
+				std::memcpy(&payloadSize, receiveBuffer.data(), 2);
+				std::memcpy(&type, receiveBuffer.data() + 2, 2);
+
+				// 本文サイズを確認
+				if (payloadSize > 1024) {
+					connected = false;
+					break;
+				}
+
+				int frameSize = 4 + payloadSize;
+
+				// メッセージ全体が揃っていない場合
+				if (receiveBuffer.size() < frameSize) {
+					break;
+				}
+
+				receivedType = type;
+				receivedPayloadSize = payloadSize;
+
+				// 本文の先頭
+				const char* payload = receiveBuffer.data() + 4;
+
+				receivedFrameCount++;
+
+				// AssignPlayerId
+				if (receivedType == static_cast<uint16_t>(MessageType::AssignPlayerId) && payloadSize == 2) {
+
+					std::memcpy(&playerId, payload, 2);
+				}
+
+				// WorldState
+				else if (receivedType == static_cast<uint16_t>(MessageType::WorldState) && payloadSize >= 2) {
+
+					uint16_t count = 0;
+
+					std::memcpy(&count, payload, 2);
+
+					if (count <= 128 && payloadSize == 2 + count * 6) {
+
+						players.resize(count);
+
+						for (int i = 0; i < count; i++) {
+
+							std::memcpy(&players[i].id, payload + 2 + i * 6, 2);
+
+							std::memcpy(&players[i].x, payload + 4 + i * 6, 2);
+
+							std::memcpy(&players[i].y, payload + 6 + i * 6, 2);
+						}
+					}
+				}
+
+				// ④ 処理済みのメッセージを削除する
+				receiveBuffer.erase(receiveBuffer.begin(), receiveBuffer.begin() + frameSize);
+			}
+
+			// 通信エラーなどで切断された場合
+			if (!connected) {
+
+				closesocket(clientSocket);
+				clientSocket = INVALID_SOCKET;
+
+				players.clear();
+				receiveBuffer.clear();
+				playerId = 0;
+			}
 		}
 
 		ImGui::SameLine();
 		ImGui::BeginDisabled(!connected);
+		//Disconnectは、サーバーとのTCP通信を終了する意味です
 		if (ImGui::Button("Disconnect")) {
 			// TODO 3: ソケットを閉じ、未接続の状態へ戻す。
 			// C++の抜枠： Disconnectボタンの中
-			closesocket(clientSocket);//colsesocketを実行し、ソケットを無効化させる
+			//TCP接続を終了する
+			(clientSocket);//colsesocketを実行し、ソケットを無効化させる
+			//ソケットを無効化する
 			clientSocket = INVALID_SOCKET;
+			//接続状態を未接続にする
 			connected = false;
+			//送信バッファを初期化する
+			SendBuffer.clear();
+			//受信バッファを初期化する
+			receiveBuffer.clear();
+			//プレイヤー情報を初期化する
+			players.clear();
+			//プレイヤーIDを初期化する
+			playerId = 0;
 
 		}
 
@@ -333,9 +303,16 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 				frameSize - sentBytes, 0);
 			if (N <= 0) {
 				connected = false;
-				break;
 			}
 			sentBytes += N;
+			if (!SendBuffer.empty()) {
+				int N2 = send(clientSocket, SendBuffer.data(), static_cast<int>(SendBuffer.size()),0);
+				if (N2 > 0) {
+					SendBuffer.erase(SendBuffer.begin(), SendBuffer.begin() + N2);
+				} else if (N2 == 0 || WSAGetLastError() != WSAEWOULDBLOCK) {
+					connected = false;
+				}
+			}
 
 		}
 
@@ -345,6 +322,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
 		ImGui::Text("Payload Size: %d", receivedPayloadSize);
 		ImGui::Text("Received Frames: %d", receivedFrameCount);
 		ImGui::Text("Players: %d", (int)players.size());
+		ImGui::Text("Game loop: %d", loopCount);
 		ImGui::Text("Connection Error: %d", connectionError);
 		ImGui::End();
 #endif
